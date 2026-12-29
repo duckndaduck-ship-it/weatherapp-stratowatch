@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StratoWatch US — Satellite Radar & Live Disasters</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #050811;
+      --panel: rgba(9, 14, 26, 0.88);
+      --panel-solid: #090e1a;
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      background: #0a1929;
+    }
+
+    .leaflet-tile-pane { z-index: 1; }
+    .radar-pane { z-index: 250; pointer-events: none; }
+
+    /* Top HUD */
+    .hud-top {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .hud-top > * { pointer-events: auto; }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      border-radius: 14px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 12px;
+      background: linear-gradient(135deg, #0284c7, #22d3ee);
+      color: #03131f;
+    }
+
+    .brand-title { font-size: 14px; font-weight: 700; line-height: 1.1; }
+    .brand-sub { font-size: 11px; color: #34d399; }
+
+    .search-box {
+      position: relative;
+      flex: 1;
+      max-width: 340px;
+    }
+
+    .search-box input {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+
+    .search-dropdown {
+      position: absolute;
+      top: 44px;
+      left: 0;
+      right: 0;
+      background: var(--panel-solid);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: none;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.65);
+    }
+    .search-dropdown.open { display: block; }
+
+    .search-option {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 14px;
+      font-size: 13px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(148,163,184,0.08);
+    }
+    .search-option:hover { background: rgba(56,189,248,0.16); }
+
+    .seg-group {
+      display: flex;
+      padding: 4px;
+      border-radius: 14px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      margin-left: auto;
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg-btn.active { background: #0284c7; color: #fff; }
+
+    /* Left Layers Card */
+    .layers-card {
+      position: fixed;
+      top: 76px;
+      left: 12px;
+      z-index: 850;
+      width: 236px;
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      max-height: calc(100vh - 165px);
+      overflow-y: auto;
+    }
+
+    .layers-card h3 {
+      font-size: 10px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 10px 0 6px;
+    }
+    .layers-card h3:first-child { margin-top: 0; }
+
+    .basemap-pills {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .bm-btn {
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04);
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 5px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .bm-btn.active {
+      background: rgba(56,189,248,0.22);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .layer-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      padding: 5px 0;
+      cursor: pointer;
+    }
+    .layer-item input { accent-color: var(--accent); cursor: pointer; }
+
+    .legend {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148,163,184,0.14);
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+
+    .alert-count-pill {
+      margin-top: 8px;
+      font-size: 11px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: rgba(239,68,68,0.16);
+      border: 1px solid rgba(239,68,68,0.35);
+      color: #fca5a5;
+      text-align: center;
+      font-weight: 600;
+    }
+
+    /* Timeline Scrubber */
+    .timeline {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 850;
+      width: min(560px, calc(100vw - 24px));
+      padding: 9px 14px;
+      border-radius: 16px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .play-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 0;
+      background: #0284c7;
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .slider-col { flex: 1; }
+    .slider-col input { width: 100%; accent-color: var(--accent); }
+    .slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .time-readout {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      min-width: 74px;
+      text-align: right;
+    }
+
+    /* Right Inspector Drawer */
+    .drawer {
+      position: fixed;
+      top: 76px;
+      right: 12px;
+      bottom: 74px;
+      width: min(370px, calc(100vw - 24px));
+      z-index: 880;
+      padding: 16px;
+      border-radius: 18px;
+      background: var(--panel);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      overflow-y: auto;
+      display: none;
+    }
+    .drawer.open { display: block; }
+
+    .drawer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .close-x {
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .temp-row {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin: 6px 0 10px;
+    }
+    .temp-big { font-size: 40px; font-weight: 800; }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .metric-box {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(148,163,184,0.14);
+      border-radius: 10px;
+      padding: 8px;
+      text-align: center;
+    }
+    .metric-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .metric-val { font-size: 13px; font-weight: 700; margin-top: 2px; }
+
+    .section {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(148,163,184,0.14);
+    }
+    .section h4 {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .alert-box {
+      padding: 9px 11px;
+      border-radius: 10px;
+      border-left: 3px solid var(--warn);
+      background: rgba(245, 158, 11, 0.13);
+      font-size: 11.5px;
+      line-height: 1.4;
+      margin-bottom: 8px;
+    }
+    .alert-box.danger {
+      border-left-color: var(--danger);
+      background: rgba(239, 68, 68, 0.16);
+    }
+
+    .day-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(148,163,184,0.08);
+      font-size: 12.5px;
+    }
+
+    /* Long-Range Outlook Modal */
+    .outlook-modal {
+      position: fixed;
+      inset: 74px 12px 14px;
+      z-index: 920;
+      border-radius: 20px;
+      background: rgba(7, 12, 24, 0.96);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      padding: 20px;
+      overflow-y: auto;
+      display: none;
+    }
+    .outlook-modal.open { display: block; }
+
+    .outlook-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .horizons { display: flex; gap: 8px; }
+    .h-btn {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .h-btn.active { background: #0284c7; border-color: var(--accent); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .panel-box {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .span-2 { grid-column: span 2; }
+
+    .bar-row { margin-bottom: 10px; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .bar-track { height: 10px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    @media (max-width: 820px) {
+      .hud-top { flex-wrap: wrap; }
+      .seg-group { margin-left: 0; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .span-2 { grid-column: span 1; }
+      .layers-card { top: auto; bottom: 80px; width: 205px; max-height: 45vh; }
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <header class="hud-top">
+    <div class="brand">
+      <div class="brand-mark">SW</div>
+      <div>
+        <div class="brand-title">StratoWatch US</div>
+        <div class="brand-sub" id="radarStatus">Satellite · Loading live data...</div>
+      </div>
+    </div>
+
+    <div class="search-box">
+      <input id="searchInput" type="text" placeholder="Search city or click anywhere on map..." autocomplete="off" />
+      <div id="searchDropdown" class="search-dropdown"></div>
+    </div>
+
+    <div class="seg-group">
+      <button id="tabRadar" class="seg-btn active">Live Satellite</button>
+      <button id="tabOutlook" class="seg-btn">1–3 Mo Outlook</button>
+    </div>
+  </header>
+
+  <aside class="layers-card">
+    <h3>Map Style (No Key)</h3>
+    <div class="basemap-pills">
+      <button class="bm-btn active" data-bm="sat">Satellite</button>
+      <button class="bm-btn" data-bm="topo">Terrain</button>
+      <button class="bm-btn" data-bm="street">Street</button>
+    </div>
+
+    <h3>Live Weather & Disasters</h3>
+    <label class="layer-item"><span>Doppler Radar (Rain/Snow)</span><input type="checkbox" id="chkRadar" checked /></label>
+    <label class="layer-item"><span>NWS Severe Alerts</span><input type="checkbox" id="chkAlerts" checked /></label>
+    <label class="layer-item"><span>US State Borders</span><input type="checkbox" id="chkStates" checked /></label>
+    <label class="layer-item"><span>Jet Stream / Wind</span><input type="checkbox" id="chkWind" checked /></label>
+    <label class="layer-item"><span>Humidity Zones</span><input type="checkbox" id="chkHumidity" /></label>
+    <label class="layer-item"><span>Temp Anomaly</span><input type="checkbox" id="chkTemp" /></label>
+
+    <div id="alertCountPill" class="alert-count-pill">Loading live NWS alerts...</div>
+
+    <div class="legend">
+      <div><span class="dot" style="background:#ef4444"></span>Tornado / Severe</div>
+      <div><span class="dot" style="background:#f97316"></span>Hurricane / Fire</div>
+      <div><span class="dot" style="background:#38bdf8"></span>Winter / Snow</div>
+      <div><span class="dot" style="background:#22c55e"></span>Flood / Rain</div>
+    </div>
+  </aside>
+
+  <div class="timeline" id="timelineBar">
+    <button id="playBtn" class="play-btn">▶</button>
+    <div class="slider-col">
+      <input id="frameSlider" type="range" min="0" max="0" value="0" />
+      <div class="slider-ticks">
+        <span>Past Radar</span>
+        <span>LIVE</span>
+        <span>Forecast</span>
+      </div>
+    </div>
+    <div id="frameTime" class="time-readout">LIVE</div>
+  </div>
+
+  <aside id="drawer" class="drawer">
+    <div class="drawer-head">
+      <div>
+        <div id="dRegion" style="font-size:10.5px;color:var(--accent);text-transform:uppercase;letter-spacing:.08em;"></div>
+        <h2 id="dCity" style="font-size:21px;"></h2>
+        <div id="dCond" style="font-size:12.5px;color:var(--muted);"></div>
+      </div>
+      <button id="closeDrawer" class="close-x">✕</button>
+    </div>
+
+    <div class="temp-row">
+      <div id="dTemp" class="temp-big">--°F</div>
+      <div id="dFeels" style="font-size:12.5px;color:var(--muted);">Feels --°F</div>
+    </div>
+
+    <div class="metrics-grid">
+      <div class="metric-box"><div class="metric-label">Humidity</div><div id="mHum" class="metric-val">--%</div></div>
+      <div class="metric-box"><div class="metric-label">Wind</div><div id="mWind" class="metric-val">-- mph</div></div>
+      <div class="metric-box"><div class="metric-label">Pressure</div><div id="mPres" class="metric-val">-- hPa</div></div>
+    </div>
+
+    <div class="section">
+      <h4>Active NWS Alerts</h4>
+      <div id="dAlerts"></div>
+    </div>
+
+    <div class="section">
+      <h4>Hourly Temperature Trend</h4>
+      <canvas id="hourlyCanvas" height="140"></canvas>
+    </div>
+
+    <div class="section">
+      <h4>7-Day Forecast</h4>
+      <div id="dDays"></div>
+    </div>
+  </aside>
+
+  <section id="outlookModal" class="outlook-modal">
+    <div class="outlook-top">
+      <div>
+        <h2 style="font-size:22px;">Long-Range Climate Outlook (US)</h2>
+        <p id="oSummary" style="font-size:13px;color:var(--muted);margin-top:4px;"></p>
+      </div>
+      <div class="horizons">
+        <button class="h-btn active" data-days="30">30 Days</button>
+        <button class="h-btn" data-days="60">60 Days</button>
+        <button class="h-btn" data-days="90">90 Days</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel-box">
+        <h4 style="font-size:12px;color:var(--muted);margin-bottom:10px;text-transform:uppercase;">Temperature Probability</h4>
+        <div id="tempBars"></div>
+      </div>
+      <div class="panel-box">
+        <h4 style="font-size:12px;color:var(--muted);margin-bottom:10px;text-transform:uppercase;">Precipitation / Snow Probability</h4>
+        <div id="precipBars"></div>
+      </div>
+      <div class="panel-box span-2">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h4 style="font-size:12px;color:var(--muted);text-transform:uppercase;">Projected vs. Historical Avg (°F)</h4>
+          <span id="oDriver" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
+        </div>
+        <canvas id="outlookCanvas" height="95"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script>
+    const CITIES = [
+      { name: "Louisville, KY", region: "Ohio Valley", lat: 38.2527, lon: -85.7585 },
+      { name: "Chicago, IL", region: "Upper Midwest", lat: 41.8781, lon: -87.6298 },
+      { name: "Dallas, TX", region: "Southern Plains", lat: 32.7767, lon: -96.7970 },
+      { name: "Denver, CO", region: "Mountain West", lat: 39.7392, lon: -104.9903 },
+      { name: "Seattle, WA", region: "Pacific NW", lat: 47.6062, lon: -122.3321 },
+      { name: "Miami, FL", region: "Southeast", lat: 25.7617, lon: -80.1918 },
+      { name: "New York, NY", region: "Northeast", lat: 40.7128, lon: -74.0060 },
+      { name: "Los Angeles, CA", region: "Southwest", lat: 34.0522, lon: -118.2437 },
+      { name: "Phoenix, AZ", region: "Desert Southwest", lat: 33.4484, lon: -112.0740 },
+      { name: "New Orleans, LA", region: "Gulf Coast", lat: 29.9511, lon: -90.0715 },
+      { name: "Minneapolis, MN", region: "Northern Plains", lat: 44.9778, lon: -93.2650 },
+      { name: "Atlanta, GA", region: "Southeast", lat: 33.7490, lon: -84.3880 }
+    ];
+
+    const OUTLOOK = {
+      30: { temp: [["Above Normal",48,"#f97316"],["Near Normal",32,"#94a3b8"],["Below Normal",20,"#38bdf8"]], precip: [["Above Normal",52,"#22c55e"],["Near Normal",30,"#94a3b8"],["Below Normal",18,"#eab308"]], driver: "Weak La Niña · High Confidence", summary: "Active northern storm track with wetter-than-average Ohio Valley & NW conditions.", labels: ["Wk 1","Wk 2","Wk 3","Wk 4"], proj: [41,44,43,47], hist: [38,39,41,43] },
+      60: { temp: [["Above Normal",44,"#f97316"],["Near Normal",34,"#94a3b8"],["Below Normal",22,"#38bdf8"]], precip: [["Above Normal",46,"#22c55e"],["Near Normal",35,"#94a3b8"],["Below Normal",19,"#eab308"]], driver: "Weak La Niña / +AO · Moderate-High", summary: "Milder Gulf/East Coast anomalies balanced by periodic Midwest cold shots.", labels: ["M1 Early","M1 Late","M2 Early","M2 Late"], proj: [42,46,49,53], hist: [39,42,45,49] },
+      90: { temp: [["Above Normal",42,"#f97316"],["Near Normal",35,"#94a3b8"],["Below Normal",23,"#38bdf8"]], precip: [["Above Normal",40,"#22c55e"],["Near Normal",36,"#94a3b8"],["Below Normal",24,"#eab308"]], driver: "ENSO Neutral Transition · Moderate", summary: "Gradual transition toward neutral ENSO with slight warmth lean nationwide.", labels: ["Month 1","Month 2","Month 3"], proj: [43,51,61], hist: [40,48,58] }
+    };
+
+    const WMO = {
+      0:"Clear Sky",1:"Mainly Clear",2:"Partly Cloudy",3:"Overcast",45:"Fog",48:"Rime Fog",
+      51:"Light Drizzle",53:"Drizzle",55:"Heavy Drizzle",61:"Light Rain",63:"Rain",65:"Heavy Rain",
+      71:"Light Snow",73:"Snow",75:"Heavy Snow",77:"Snow Grains",80:"Rain Showers",81:"Heavy Showers",
+      85:"Snow Showers",95:"Thunderstorm",96:"Storm w/ Hail",99:"Severe Thunderstorm"
+    };
+
+    // Map Setup — Free Google Earth-style Satellite, Terrain, and Street basemaps
+    const map = L.map("map", { zoomControl: false }).setView([38.8, -96.5], 4);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    const basemaps = {
+      sat: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+        attribution: "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics",
+        maxZoom: 18
+      }),
+      topo: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenTopoMap &copy; OSM",
+        maxZoom: 17
+      }),
+      street: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors",
+        maxZoom: 18
+      })
+    };
+    let activeBasemap = basemaps.sat.addTo(map);
+
+    // Optional satellite reference labels overlay (cities & borders on top of satellite)
+    const satLabels = L.tileLayer("https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 18, opacity: 0.9
+    }).addTo(map);
+
+    document.querySelectorAll(".bm-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".bm-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        map.removeLayer(activeBasemap);
+        activeBasemap = basemaps[btn.dataset.bm].addTo(map);
+        if (btn.dataset.bm === "sat") map.addLayer(satLabels);
+        else map.removeLayer(satLabels);
+      });
+    });
+
+    // Layer groups
+    const radarGroup = L.layerGroup().addTo(map);
+    const alertsGroup = L.layerGroup().addTo(map);
+    const statesGroup = L.layerGroup().addTo(map);
+    const windGroup = L.layerGroup().addTo(map);
+    const humidityGroup = L.layerGroup();
+    const tempGroup = L.layerGroup();
+
+    // US State Borders GeoJSON
+    fetch("https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json")
+      .then(r => r.json())
+      .then(gj => {
+        L.geoJSON(gj, {
+          style: { color: "rgba(255,255,255,0.4)", weight: 1, fillOpacity: 0 }
+        }).addTo(statesGroup);
+      }).catch(() => {});
+
+    // Jet Stream / Wind lines
+    [
+      [[48,-126],[45,-110],[42,-92],[39,-78],[43,-64]],
+      [[42,-125],[38,-105],[35,-88],[36,-72]]
+    ].forEach(line => {
+      L.polyline(line, { color: "#a855f7", weight: 3.5, dashArray: "10, 10", opacity: 0.85 })
+        .bindTooltip("Jet Stream Flow")
+        .addTo(windGroup);
+    });
+
+    // Humidity & Temp anomaly zones
+    [[30,-90,480000,"#06b6d4"],[47,-122,420000,"#06b6d4"],[39,-84,380000,"#22d3ee"]].forEach(([lat,lon,r,col]) =>
+      L.circle([lat,lon], { radius: r, stroke: false, fillColor: col, fillOpacity: 0.22 }).addTo(humidityGroup)
+    );
+    [[44,-92,460000,"#38bdf8"],[28,-84,420000,"#f97316"],[34,-114,440000,"#f97316"]].forEach(([lat,lon,r,col]) =>
+      L.circle([lat,lon], { radius: r, stroke: false, fillColor: col, fillOpacity: 0.2 }).addTo(tempGroup)
+    );
+
+    // Live NWS Alerts (Tornado, Hurricane, Winter, Flood, Severe Storms) — No API key required
+    let liveAlertsList = [];
+    function getAlertColor(event = "") {
+      const e = event.toLowerCase();
+      if (e.includes("tornado") || e.includes("extreme") || e.includes("severe thunderstorm")) return "#ef4444";
+      if (e.includes("hurricane") || e.includes("tropical") || e.includes("fire") || e.includes("red flag")) return "#f97316";
+      if (e.includes("winter") || e.includes("snow") || e.includes("blizzard") || e.includes("ice") || e.includes("freeze")) return "#38bdf8";
+      if (e.includes("flood") || e.includes("rain")) return "#22c55e";
+      return "#f59e0b";
+    }
+
+    fetch("https://api.weather.gov/alerts/active?status=actual&message_type=alert")
+      .then(r => r.json())
+      .then(data => {
+        const feats = data.features || [];
+        liveAlertsList = feats;
+        let drawn = 0;
+        feats.slice(0, 120).forEach(f => {
+          if (!f.geometry) return;
+          const p = f.properties || {};
+          const col = getAlertColor(p.event);
+          L.geoJSON(f.geometry, {
+            style: { color: col, weight: 2, fillColor: col, fillOpacity: 0.22 }
+          }).bindPopup(`<strong>${p.event || "Weather Alert"}</strong><br><small>${p.areaDesc || ""}</small><br><br>${(p.headline || "").slice(0, 180)}`)
+            .addTo(alertsGroup);
+          drawn++;
+        });
+        document.getElementById("alertCountPill").textContent = `${feats.length} Live US Alerts (${drawn} polygons mapped)`;
+      })
+      .catch(() => {
+        document.getElementById("alertCountPill").textContent = "NWS Live Feed Offline";
+      });
+
+    // RainViewer Live Radar Tiles — No API key required
+    let radarFrames = [];
+    let radarLayers = [];
+    const slider = document.getElementById("frameSlider");
+    const frameTime = document.getElementById("frameTime");
+
+    function showFrame(idx) {
+      radarLayers.forEach((l, i) => {
+        if (i === idx) { if (!radarGroup.hasLayer(l)) radarGroup.addLayer(l); }
+        else if (radarGroup.hasLayer(l)) radarGroup.removeLayer(l);
+      });
+      const f = radarFrames[idx];
+      if (!f) return;
+      const d = new Date(f.time * 1000);
+      frameTime.textContent = idx === radarFrames.length - 1 ? "LIVE" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    fetch("https://api.rainviewer.com/public/weather-maps.json")
+      .then(r => r.json())
+      .then(data => {
+        const past = data.radar?.past || [];
+        const nowcast = data.radar?.nowcast || [];
+        radarFrames = [...past.slice(-7), ...nowcast.slice(0, 3)];
+        radarLayers = radarFrames.map(f =>
+          L.tileLayer(`${data.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`, { opacity: 0.72, zIndex: 250 })
+        );
+        slider.max = Math.max(0, radarFrames.length - 1);
+        slider.value = slider.max;
+        showFrame(Number(slider.value));
+        document.getElementById("radarStatus").textContent = "LIVE · Satellite + RainViewer + NWS";
+      })
+      .catch(() => {
+        document.getElementById("radarStatus").textContent = "Satellite Live · Radar Fallback";
+      });
+
+    slider.addEventListener("input", e => showFrame(Number(e.target.value)));
+    let playTimer = null;
+    const playBtn = document.getElementById("playBtn");
+    playBtn.addEventListener("click", () => {
+      if (playTimer) { clearInterval(playTimer); playTimer = null; playBtn.textContent = "▶"; }
+      else {
+        playBtn.textContent = "⏸";
+        playTimer = setInterval(() => {
+          const max = Number(slider.max) || 0;
+          const next = (Number(slider.value) + 1) % (max + 1);
+          slider.value = next;
+          showFrame(next);
+        }, 650);
+      }
+    });
+
+    // Layer toggle bindings
+    const bindChk = (id, grp) => document.getElementById(id).addEventListener("change", e => {
+      if (e.target.checked) map.addLayer(grp); else map.removeLayer(grp);
+    });
+    bindChk("chkRadar", radarGroup);
+    bindChk("chkAlerts", alertsGroup);
+    bindChk("chkStates", statesGroup);
+    bindChk("chkWind", windGroup);
+    bindChk("chkHumidity", humidityGroup);
+    bindChk("chkTemp", tempGroup);
+
+    // City markers
+    CITIES.forEach(c => {
+      L.circleMarker([c.lat, c.lon], {
+        radius: 6.5, color: "#ffffff", weight: 1.5, fillColor: "#38bdf8", fillOpacity: 0.95
+      }).bindTooltip(c.name).on("click", (e) => {
+        L.DomEvent.stopPropagation(e);
+        inspectLocation(c.lat, c.lon, c.name, c.region);
+      }).addTo(map);
+    });
+
+    // Click anywhere on the map to get live Open-Meteo weather + NWS point alerts
+    map.on("click", (e) => {
+      const { lat, lng } = e.latlng;
+      inspectLocation(lat, lng, `${lat.toFixed(2)}°, ${lng.toFixed(2)}°`, "Selected Coordinates");
+    });
+
+    // Live Location Inspector (Open-Meteo + NWS Point Alerts)
+    let hourlyChart = null;
+    async function inspectLocation(lat, lon, title, subtitle) {
+      map.flyTo([lat, lon], Math.max(map.getZoom(), 6), { duration: 0.65 });
+      document.getElementById("drawer").classList.add("open");
+      document.getElementById("dRegion").textContent = subtitle;
+      document.getElementById("dCity").textContent = title;
+      document.getElementById("dCond").textContent = "Fetching live data...";
+      document.getElementById("dAlerts").innerHTML = `<div style="font-size:12px;color:var(--muted);">Checking NWS alerts...</div>`;
+
+      // Open-Meteo live forecast (no API key)
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,pressure_msl,wind_speed_10m,weather_code&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const cur = data.current;
+        document.getElementById("dTemp").textContent = `${Math.round(cur.temperature_2m)}°F`;
+        document.getElementById("dFeels").textContent = `Feels like ${Math.round(cur.apparent_temperature)}°F`;
+        document.getElementById("dCond").textContent = WMO[cur.weather_code] || "Current Conditions";
+        document.getElementById("mHum").textContent = `${cur.relative_humidity_2m}%`;
+        document.getElementById("mWind").textContent = `${Math.round(cur.wind_speed_10m)} mph`;
+        document.getElementById("mPres").textContent = `${Math.round(cur.pressure_msl)} hPa`;
+
+        const hLabels = (data.hourly.time || []).slice(0, 12).map(t => new Date(t).toLocaleTimeString([], { hour: "numeric" }));
+        const hTemps = (data.hourly.temperature_2m || []).slice(0, 12);
+        const ctx = document.getElementById("hourlyCanvas");
+        if (hourlyChart) hourlyChart.destroy();
+        hourlyChart = new Chart(ctx, {
+          type: "line",
+          data: { labels: hLabels, datasets: [{ data: hTemps, borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.18)", fill: true, tension: 0.35 }] },
+          options: { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } }
+        });
+
+        const days = data.daily.time || [];
+        document.getElementById("dDays").innerHTML = days.map((d, i) => {
+          const name = new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short" });
+          const lo = Math.round(data.daily.temperature_2m_min[i]);
+          const hi = Math.round(data.daily.temperature_2m_max[i]);
+          const pr = data.daily.precipitation_probability_max[i] ?? 0;
+          return `<div class="day-row"><span>${name}</span><span style="color:var(--accent)">${pr}%</span><span>${lo}° / <strong>${hi}°F</strong></span></div>`;
+        }).join("");
+      } catch {
+        document.getElementById("dCond").textContent = "Live forecast unavailable";
+      }
+
+      // Live NWS point alerts
+      try {
+        const aRes = await fetch(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`);
+        const aData = await aRes.json();
+        const feats = aData.features || [];
+        document.getElementById("dAlerts").innerHTML = feats.length
+          ? feats.slice(0, 5).map(f => {
+              const p = f.properties || {};
+              const sev = (p.severity === "Severe" || p.severity === "Extreme") ? "danger" : "";
+              return `<div class="alert-box ${sev}"><strong>${p.event}</strong><br>${p.headline || p.description?.slice(0, 140) || ""}</div>`;
+            }).join("")
+          : `<div style="font-size:12px;color:var(--muted);">No active NWS alerts at this point.</div>`;
+      } catch {
+        document.getElementById("dAlerts").innerHTML = `<div style="font-size:12px;color:var(--muted);">Unable to reach NWS alert feed.</div>`;
+      }
+    }
+
+    document.getElementById("closeDrawer").addEventListener("click", () => document.getElementById("drawer").classList.remove("open"));
+
+    // Search autocomplete
+    const searchInput = document.getElementById("searchInput");
+    const dropdown = document.getElementById("searchDropdown");
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim().toLowerCase();
+      if (!q) return dropdown.classList.remove("open");
+      const hits = CITIES.filter(c => c.name.toLowerCase().includes(q) || c.region.toLowerCase().includes(q));
+      dropdown.innerHTML = hits.length
+        ? hits.map(c => `<div class="search-option" data-n="${c.name}"><span>${c.name}</span><span style="color:var(--muted)">${c.region}</span></div>`).join("")
+        : `<div class="search-option" style="color:var(--muted)">No city match (click anywhere on map)</div>`;
+      dropdown.classList.add("open");
+      dropdown.querySelectorAll("[data-n]").forEach(el => el.addEventListener("click", () => {
+        const c = CITIES.find(x => x.name === el.dataset.n);
+        if (c) inspectLocation(c.lat, c.lon, c.name, c.region);
+        searchInput.value = "";
+        dropdown.classList.remove("open");
+      }));
+    });
+
+    // Long-Range Outlook Modal
+    let outlookChart = null;
+    function renderOutlook(days) {
+      const d = OUTLOOK[days];
+      const renderBars = rows => rows.map(([lbl, pct, col]) =>
+        `<div class="bar-row"><div class="bar-meta"><span>${lbl}</span><strong>${pct}%</strong></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${col}"></div></div></div>`
+      ).join("");
+      document.getElementById("tempBars").innerHTML = renderBars(d.temp);
+      document.getElementById("precipBars").innerHTML = renderBars(d.precip);
+      document.getElementById("oDriver").textContent = d.driver;
+      document.getElementById("oSummary").textContent = d.summary;
+
+      const ctx = document.getElementById("outlookCanvas");
+      if (outlookChart) outlookChart.destroy();
+      outlookChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: d.labels,
+          datasets: [
+            { label: "Projected (°F)", data: d.proj, borderColor: "#f97316", tension: 0.3 },
+            { label: "Historical (°F)", data: d.hist, borderColor: "#94a3b8", borderDash: [6,4], tension: 0.3 }
+          ]
+        },
+        options: { plugins: { legend: { labels: { color: "#cbd5e1" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } }
+      });
+    }
+
+    const tabRadar = document.getElementById("tabRadar");
+    const tabOutlook = document.getElementById("tabOutlook");
+    const outlookModal = document.getElementById("outlookModal");
+
+    tabRadar.addEventListener("click", () => {
+      tabRadar.classList.add("active"); tabOutlook.classList.remove("active");
+      outlookModal.classList.remove("open");
+    });
+    tabOutlook.addEventListener("click", () => {
+      tabOutlook.classList.add("active"); tabRadar.classList.remove("active");
+      outlookModal.classList.add("open");
+      renderOutlook(30);
+    });
+    document.querySelectorAll(".h-btn").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll(".h-btn").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      renderOutlook(Number(b.dataset.days));
+    }));
+
+    // Load Louisville, KY live on startup
+    inspectLocation(CITIES[0].lat, CITIES[0].lon, CITIES[0].name, CITIES[0].region);
+  </script>
+</body>
+</html>
